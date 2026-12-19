@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,15 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Undo
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,21 +54,19 @@ import com.uju.pocketedit.graphics.BitmapExporter
 import com.uju.pocketedit.model.AdjustType
 import com.uju.pocketedit.model.BalloonLayer
 import com.uju.pocketedit.model.EffectType
+import com.uju.pocketedit.model.ImageLayer
 import com.uju.pocketedit.model.TitleLayer
-import com.uju.pocketedit.model.shortLabel
 import com.uju.pocketedit.state.EditorViewModel
+import com.uju.pocketedit.ui.components.AddBalloonDialog
+import com.uju.pocketedit.ui.components.AddTitleDialog
 import com.uju.pocketedit.ui.components.AdjustValueDialog
-import com.uju.pocketedit.ui.components.BalloonEditorDialog
 import com.uju.pocketedit.ui.components.ClassicMenuDialog
-import com.uju.pocketedit.ui.components.ConfirmDialog
 import com.uju.pocketedit.ui.components.EditorCanvas
-import com.uju.pocketedit.ui.components.LayerBlendDialog
 import com.uju.pocketedit.ui.components.MenuEntry
-import com.uju.pocketedit.ui.components.TitleEditorDialog
 import kotlinx.coroutines.launch
 
 private enum class ActivePopup {
-    NONE, GET_PICTURE, ADJUST, EFFECT, STICKER, LAYER_ACTIONS, ARRANGE, EXPORT
+    NONE, GET_PICTURE, ADJUST, EFFECT, STICKER, EXPORT
 }
 
 @Composable
@@ -87,8 +82,6 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     var editingTitle by remember { mutableStateOf<TitleLayer?>(null) }
     var showBalloonDialog by remember { mutableStateOf(false) }
     var editingBalloon by remember { mutableStateOf<BalloonLayer?>(null) }
-    var showBlendDialog by remember { mutableStateOf(false) }
-    var showFlattenConfirm by remember { mutableStateOf(false) }
 
     val basePhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -127,27 +120,11 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         bottomBar = {
             if (state.baseBitmap != null) {
                 Column(modifier = Modifier.background(Color(0xFF222222))) {
-                    if (state.layers.isNotEmpty() && !state.stickersVisible) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color(0xFF2F2F2F))
-                                .clickable { viewModel.toggleStickersVisible() }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "Stickers hidden (${state.layers.size}) — Tap to Show",
-                                color = Color(0xFF33B5E5),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    } else if (state.layers.isNotEmpty()) {
+                    if (state.layers.isNotEmpty()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(38.dp)
+                                .height(36.dp)
                                 .background(Color(0xFF1A1A1A))
                                 .padding(horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -160,19 +137,18 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                             ) {
                                 state.layers.forEachIndexed { idx, layer ->
                                     val selected = layer.id == state.selectedLayerId
+                                    val label = when (layer) {
+                                        is TitleLayer -> "Title ${idx + 1}"
+                                        is BalloonLayer -> "Balloon ${idx + 1}"
+                                        is ImageLayer -> "Image ${idx + 1}"
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .background(if (selected) Color(0xFF007AFF) else Color(0xFF333333))
-                                            .clickable {
-                                                if (selected) {
-                                                    activePopup = ActivePopup.LAYER_ACTIONS
-                                                } else {
-                                                    viewModel.selectLayer(layer.id)
-                                                }
-                                            }
+                                            .clickable { viewModel.selectLayer(layer.id) }
                                             .padding(horizontal = 8.dp, vertical = 4.dp)
                                     ) {
-                                        Text(layer.shortLabel(idx + 1), color = Color.White, fontSize = 12.sp)
+                                        Text(label, color = Color.White, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -194,10 +170,10 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                             }
                             if (selectedLayer != null) {
                                 IconButton(
-                                    onClick = { activePopup = ActivePopup.LAYER_ACTIONS },
+                                    onClick = viewModel::bringSelectedToFront,
                                     modifier = Modifier.size(34.dp)
                                 ) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "More Actions", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.ArrowUpward, contentDescription = "Bring to Front", tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
                                 IconButton(
                                     onClick = viewModel::deleteSelectedLayer,
@@ -296,19 +272,6 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                             ) {
                                 Icon(Icons.Default.Redo, contentDescription = "Redo", tint = if (state.canRedo) Color.White else Color(0xFF555555), modifier = Modifier.size(20.dp))
                             }
-                            if (state.layers.isNotEmpty()) {
-                                IconButton(
-                                    onClick = viewModel::toggleStickersVisible,
-                                    modifier = Modifier.size(38.dp)
-                                ) {
-                                    Icon(
-                                        if (state.stickersVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                        contentDescription = if (state.stickersVisible) "Hide Stickers" else "Show Stickers",
-                                        tint = if (state.stickersVisible) Color(0xFFBEBEBE) else Color(0xFF33B5E5),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
                         }
                         if (state.isSaving || state.isProcessing) {
                             CircularProgressIndicator(
@@ -316,7 +279,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                                 strokeWidth = 2.dp,
                                 color = Color(0xFF33B5E5)
                             )
-                        } else if (state.selectedLayerId != null && state.stickersVisible) {
+                        } else if (state.selectedLayerId != null) {
                             IconButton(
                                 onClick = { viewModel.selectLayer(null) },
                                 modifier = Modifier.size(38.dp)
@@ -330,25 +293,6 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                         baseBitmap = baseBmp,
                         layers = state.layers,
                         selectedLayerId = state.selectedLayerId,
-                        stickersVisible = state.stickersVisible,
-                        showGuideX = state.showGuideX,
-                        showGuideY = state.showGuideY,
-                        onTap = viewModel::handleCanvasTap,
-                        onDoubleTap = { x, y, w, h ->
-                            when (val hit = viewModel.findLayerAt(x, y, w, h)) {
-                                is TitleLayer -> {
-                                    viewModel.selectLayer(hit.id)
-                                    editingTitle = hit
-                                    showTitleDialog = true
-                                }
-                                is BalloonLayer -> {
-                                    viewModel.selectLayer(hit.id)
-                                    editingBalloon = hit
-                                    showBalloonDialog = true
-                                }
-                                else -> Unit
-                            }
-                        },
                         onTransform = viewModel::transformSelectedLayer,
                         onGestureEnd = viewModel::endGesture,
                         modifier = Modifier
@@ -407,103 +351,20 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             ),
             onDismiss = { activePopup = ActivePopup.NONE }
         )
-        ActivePopup.STICKER -> {
-            val entries = buildList {
-                add(MenuEntry("Add", isHeader = true))
-                add(MenuEntry("Title", "Styled text, fonts, gradient, curve & outline") {
+        ActivePopup.STICKER -> ClassicMenuDialog(
+            title = "Sticker",
+            entries = listOf(
+                MenuEntry("Title", "Add styled outline text") {
                     editingTitle = null
                     showTitleDialog = true
-                })
-                add(MenuEntry("Word Balloon", "Speech, thought, scream, whisper & caption") {
+                },
+                MenuEntry("Word Balloon", "Speech, thought, scream & more") {
                     editingBalloon = null
                     showBalloonDialog = true
-                })
-                add(MenuEntry("Insert Picture", "Add photo or sticker layer") {
+                },
+                MenuEntry("Insert Picture", "Add photo or sticker layer") {
                     overlayPhotoPicker.launch(imageRequest)
-                })
-                add(MenuEntry("View & Guides", isHeader = true))
-                if (state.layers.isNotEmpty()) {
-                    add(
-                        MenuEntry(if (state.stickersVisible) "Hide Stickers" else "Show Stickers") {
-                            viewModel.toggleStickersVisible()
-                        }
-                    )
                 }
-                add(
-                    MenuEntry(
-                        title = "Title Guides: ${if (state.titleGuidesEnabled) "On" else "Off"}",
-                        subtitle = "Snap stickers to center guides"
-                    ) {
-                        viewModel.toggleTitleGuides()
-                    }
-                )
-                if (selectedLayer != null && state.stickersVisible) {
-                    add(MenuEntry("Selected Sticker", isHeader = true))
-                    add(MenuEntry("Sticker Options…", "Edit, arrange, flip, duplicate & blend") {
-                        activePopup = ActivePopup.LAYER_ACTIONS
-                    })
-                }
-            }
-            ClassicMenuDialog(
-                title = "Sticker",
-                entries = entries,
-                onDismiss = { activePopup = ActivePopup.NONE }
-            )
-        }
-        ActivePopup.LAYER_ACTIONS -> {
-            if (selectedLayer != null) {
-                val entries = buildList {
-                    if (selectedLayer is TitleLayer) {
-                        add(MenuEntry("Edit Title", "Text, style, colors, font & curve") {
-                            editingTitle = selectedLayer
-                            showTitleDialog = true
-                        })
-                    } else if (selectedLayer is BalloonLayer) {
-                        add(MenuEntry("Edit Word Balloon", "Text, shape, pointer, colors & font") {
-                            editingBalloon = selectedLayer
-                            showBalloonDialog = true
-                        })
-                    }
-                    add(MenuEntry("Duplicate") { viewModel.duplicateSelectedLayer() })
-                    add(MenuEntry("Arrange", isHeader = true))
-                    add(MenuEntry("Arrange…", "Front, forward, backward, back") {
-                        activePopup = ActivePopup.ARRANGE
-                    })
-                    add(MenuEntry("Transform & Blend", isHeader = true))
-                    add(
-                        MenuEntry(
-                            if (selectedLayer is BalloonLayer) "Flip Pointer Horizontal" else "Flip Horizontal"
-                        ) { viewModel.flipSelectedHorizontal() }
-                    )
-                    add(
-                        MenuEntry(
-                            if (selectedLayer is BalloonLayer) "Flip Pointer Top / Bottom" else "Flip Vertical"
-                        ) { viewModel.flipSelectedVertical() }
-                    )
-                    add(MenuEntry("Opacity & Blend Mode") { showBlendDialog = true })
-                    add(MenuEntry("Blend with Background", "Merge permanently onto picture") {
-                        showFlattenConfirm = true
-                    })
-                    add(MenuEntry("Delete", textColor = Color(0xFFEF5350)) {
-                        viewModel.deleteSelectedLayer()
-                    })
-                }
-                ClassicMenuDialog(
-                    title = "Sticker Options",
-                    entries = entries,
-                    onDismiss = { activePopup = ActivePopup.NONE }
-                )
-            } else {
-                activePopup = ActivePopup.NONE
-            }
-        }
-        ActivePopup.ARRANGE -> ClassicMenuDialog(
-            title = "Arrange",
-            entries = listOf(
-                MenuEntry("Bring to Front") { viewModel.bringSelectedToFront() },
-                MenuEntry("Bring Forward") { viewModel.bringSelectedForward() },
-                MenuEntry("Send Backward") { viewModel.sendSelectedBackward() },
-                MenuEntry("Send to Back") { viewModel.sendSelectedToBack() }
             ),
             onDismiss = { activePopup = ActivePopup.NONE }
         )
@@ -535,14 +396,19 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     }
 
     if (showTitleDialog) {
-        TitleEditorDialog(
-            initial = editingTitle,
+        val current = editingTitle
+        AddTitleDialog(
+            initialText = current?.text ?: "",
+            initialFill = current?.fillColor ?: 0xFFFFFFFF.toInt(),
+            initialStroke = current?.strokeColor ?: 0xFF000000.toInt(),
+            initialStrokeRatio = current?.strokeWidthRatio ?: 0.14f,
+            isEditing = current != null,
             onDismiss = {
                 showTitleDialog = false
                 editingTitle = null
             },
-            onConfirm = { spec ->
-                viewModel.addOrUpdateTitle(editingTitle?.id, spec)
+            onConfirm = { text, fill, stroke, ratio ->
+                viewModel.addOrUpdateTitle(current?.id, text, fill, stroke, ratio)
                 showTitleDialog = false
                 editingTitle = null
             }
@@ -550,45 +416,27 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     }
 
     if (showBalloonDialog) {
-        BalloonEditorDialog(
-            initial = editingBalloon,
+        val current = editingBalloon
+        AddBalloonDialog(
+            initialText = current?.text ?: "",
+            initialStyle = current?.style ?: com.uju.pocketedit.model.BalloonStyle.SPEECH,
+            initialTail = current?.tailSide ?: com.uju.pocketedit.model.TailSide.LEFT,
+            isEditing = current != null,
             onDismiss = {
                 showBalloonDialog = false
                 editingBalloon = null
             },
-            onConfirm = { spec ->
-                viewModel.addOrUpdateBalloon(editingBalloon?.id, spec)
+            onConfirm = { text, style, tail ->
+                viewModel.addOrUpdateBalloon(current?.id, text, style, tail)
                 showBalloonDialog = false
                 editingBalloon = null
             }
-        )
-    }
-
-    if (showBlendDialog && selectedLayer != null) {
-        LayerBlendDialog(
-            initialOpacity = selectedLayer.opacity,
-            initialBlendMode = selectedLayer.blendMode,
-            onDismiss = { showBlendDialog = false },
-            onApply = { opacity, mode ->
-                viewModel.updateSelectedStyle(opacity, mode)
-                showBlendDialog = false
-            }
-        )
-    }
-
-    if (showFlattenConfirm && selectedLayer != null) {
-        ConfirmDialog(
-            title = "Blend with Background",
-            message = "When applied, the sticker will be a part of the background picture so you will no longer be able to move or edit it afterwards.",
-            confirmLabel = "Blend",
-            onConfirm = { viewModel.blendSelectedWithBackground() },
-            onDismiss = { showFlattenConfirm = false }
         )
     }
 }
 
 @Composable
-private fun RowScope.BottomBarTab(
+private fun androidx.compose.foundation.layout.RowScope.BottomBarTab(
     label: String,
     onClick: () -> Unit
 ) {
