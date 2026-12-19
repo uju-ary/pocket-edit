@@ -11,11 +11,14 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import com.uju.pocketedit.model.BalloonLayer
+import com.uju.pocketedit.model.BalloonStyle
 import com.uju.pocketedit.model.EditorLayer
 import com.uju.pocketedit.model.ImageLayer
 import com.uju.pocketedit.model.TailSide
 import com.uju.pocketedit.model.TitleLayer
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 object LayerRenderer {
 
@@ -146,8 +149,8 @@ object LayerRenderer {
 
         val textW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 0f
         val textH = layout.height.toFloat()
-        val padX = textSize * 0.85f
-        val padY = textSize * 0.55f
+        val padX = textSize * 0.9f
+        val padY = textSize * 0.6f
 
         val bubbleRect = RectF(
             -(textW / 2f + padX),
@@ -155,13 +158,9 @@ object LayerRenderer {
             (textW / 2f + padX),
             (textH / 2f + padY)
         )
-        val radius = minOf(bubbleRect.width(), bubbleRect.height()) * 0.35f
-        val bubblePath = Path().apply {
-            addRoundRect(bubbleRect, radius, radius, Path.Direction.CW)
-        }
 
-        val tailHeight = textSize * 1.15f
-        val tailHalfBase = textSize * 0.48f
+        val tailHeight = textSize * 1.1f
+        val tailHalfBase = textSize * 0.46f
         val tailAnchorX = when (layer.tailSide) {
             TailSide.LEFT -> bubbleRect.left + bubbleRect.width() * 0.32f
             TailSide.CENTER -> 0f
@@ -172,16 +171,40 @@ object LayerRenderer {
             TailSide.CENTER -> 0f
             TailSide.RIGHT -> tailAnchorX + tailHalfBase * 1.2f
         }
-        val overlapY = bubbleRect.bottom - padY * 0.35f
-        val tailPath = Path().apply {
-            moveTo(tailAnchorX - tailHalfBase, overlapY)
-            lineTo(tailTipX, bubbleRect.bottom + tailHeight)
-            lineTo(tailAnchorX + tailHalfBase, overlapY)
-            close()
-        }
 
-        val combinedPath = Path(bubblePath).apply {
-            op(tailPath, Path.Op.UNION)
+        val combinedPath = when (layer.style) {
+            BalloonStyle.RECTANGLE -> Path().apply {
+                addRect(bubbleRect, Path.Direction.CW)
+                val overlapY = bubbleRect.bottom - 2f
+                val tail = Path().apply {
+                    moveTo(tailAnchorX - tailHalfBase, overlapY)
+                    lineTo(tailTipX, bubbleRect.bottom + tailHeight)
+                    lineTo(tailAnchorX + tailHalfBase, overlapY)
+                    close()
+                }
+                op(tail, Path.Op.UNION)
+            }
+            BalloonStyle.SCREAM -> createStarburstPath(bubbleRect, tailHeight * 0.65f)
+            BalloonStyle.THOUGHT -> Path().apply {
+                val r = minOf(bubbleRect.width(), bubbleRect.height()) * 0.48f
+                addRoundRect(bubbleRect, r, r, Path.Direction.CW)
+            }
+            BalloonStyle.SPEECH, BalloonStyle.ROUNDED, BalloonStyle.WHISPER -> Path().apply {
+                val r = if (layer.style == BalloonStyle.ROUNDED) {
+                    minOf(bubbleRect.width(), bubbleRect.height()) * 0.5f
+                } else {
+                    minOf(bubbleRect.width(), bubbleRect.height()) * 0.34f
+                }
+                addRoundRect(bubbleRect, r, r, Path.Direction.CW)
+                val overlapY = bubbleRect.bottom - padY * 0.35f
+                val tail = Path().apply {
+                    moveTo(tailAnchorX - tailHalfBase, overlapY)
+                    lineTo(tailTipX, bubbleRect.bottom + tailHeight)
+                    lineTo(tailAnchorX + tailHalfBase, overlapY)
+                    close()
+                }
+                op(tail, Path.Op.UNION)
+            }
         }
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -193,6 +216,9 @@ object LayerRenderer {
             strokeWidth = max(3f, textSize * 0.11f)
             strokeJoin = Paint.Join.ROUND
             color = layer.strokeColor
+            if (layer.style == BalloonStyle.WHISPER) {
+                pathEffect = DashPathEffect(floatArrayOf(textSize * 0.45f, textSize * 0.3f), 0f)
+            }
         }
 
         canvas.save()
@@ -201,6 +227,17 @@ object LayerRenderer {
 
         canvas.drawPath(combinedPath, fillPaint)
         canvas.drawPath(combinedPath, strokePaint)
+
+        if (layer.style == BalloonStyle.THOUGHT) {
+            val r1 = textSize * 0.28f
+            val r2 = textSize * 0.16f
+            val y1 = bubbleRect.bottom + r1 * 1.4f
+            val y2 = y1 + r1 * 1.6f
+            canvas.drawCircle(tailAnchorX, y1, r1, fillPaint)
+            canvas.drawCircle(tailAnchorX, y1, r1, strokePaint)
+            canvas.drawCircle(tailTipX, y2, r2, fillPaint)
+            canvas.drawCircle(tailTipX, y2, r2, strokePaint)
+        }
 
         canvas.save()
         canvas.translate(-maxTextW / 2f, -textH / 2f)
@@ -218,6 +255,23 @@ object LayerRenderer {
             drawSelectionBox(canvas, box, canvasW)
         }
         canvas.restore()
+    }
+
+    private fun createStarburstPath(rect: RectF, spike: Float): Path {
+        val path = Path()
+        val points = 16
+        val rx = rect.width() / 2f + spike
+        val ry = rect.height() / 2f + spike
+        val innerRx = rect.width() / 2f * 0.9f
+        val innerRy = rect.height() / 2f * 0.9f
+        for (i in 0 until points * 2) {
+            val angle = i * Math.PI / points
+            val x = (if (i % 2 == 0) rx else innerRx) * cos(angle).toFloat()
+            val y = (if (i % 2 == 0) ry else innerRy) * sin(angle).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        return path
     }
 
     private fun drawImage(
@@ -248,9 +302,9 @@ object LayerRenderer {
         val dash = max(10f, canvasW * 0.015f)
         val selectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = 0xFF00E5FF.toInt()
-            strokeWidth = max(2f, canvasW * 0.0045f)
-            pathEffect = DashPathEffect(floatArrayOf(dash, dash * 0.7f), 0f)
+            color = 0xFF007AFF.toInt()
+            strokeWidth = max(2f, canvasW * 0.005f)
+            pathEffect = DashPathEffect(floatArrayOf(dash, dash * 0.65f), 0f)
         }
         canvas.drawRect(rect, selectPaint)
     }
